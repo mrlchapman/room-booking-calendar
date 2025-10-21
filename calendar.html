@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Room Booking Calendar</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+
+        .header {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            margin-top: 15px;
+        }
+
+        button {
+            padding: 10px 20px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        button:hover {
+            background: #0056b3;
+        }
+
+        .week-info {
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+        }
+
+        .calendar-container {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 1200px;
+        }
+
+        th {
+            background: #007bff;
+            color: white;
+            padding: 12px;
+            text-align: left;
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        }
+
+        th.room-header {
+            min-width: 150px;
+        }
+
+        th.day-header {
+            min-width: 200px;
+        }
+
+        td {
+            padding: 8px;
+            border: 1px solid #ddd;
+            vertical-align: top;
+        }
+
+        .booking {
+            background: #e3f2fd;
+            border-left: 4px solid #2196F3;
+            padding: 8px;
+            margin-bottom: 8px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+
+        .booking:hover {
+            background: #bbdefb;
+            cursor: pointer;
+        }
+
+        .booking-title {
+            font-weight: bold;
+            color: #1976D2;
+            margin-bottom: 4px;
+        }
+
+        .booking-time {
+            color: #666;
+            font-size: 11px;
+            margin-bottom: 3px;
+        }
+
+        .booking-info {
+            color: #555;
+            font-size: 11px;
+        }
+
+        .booking-for {
+            color: #d32f2f;
+            font-weight: bold;
+            margin-top: 3px;
+        }
+
+        .no-bookings {
+            color: #999;
+            font-style: italic;
+            text-align: center;
+            padding: 20px;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            font-size: 18px;
+            color: #666;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            margin-top: 10px;
+        }
+
+        .stat-item {
+            font-size: 14px;
+            color: #666;
+        }
+
+        .stat-value {
+            font-weight: bold;
+            color: #007bff;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Room Booking Calendar</h1>
+        <div class="stats">
+            <div class="stat-item">Total Rooms: <span class="stat-value" id="totalRooms">0</span></div>
+            <div class="stat-item">Total Bookings: <span class="stat-value" id="totalBookings">0</span></div>
+        </div>
+        <div class="controls">
+            <button onclick="previousWeek()">← Previous Week</button>
+            <span class="week-info" id="weekInfo"></span>
+            <button onclick="nextWeek()">Next Week →</button>
+        </div>
+    </div>
+
+    <div class="calendar-container">
+        <div id="loading" class="loading">Loading calendar data...</div>
+        <table id="calendar" style="display: none;">
+            <thead id="calendarHeader"></thead>
+            <tbody id="calendarBody"></tbody>
+        </table>
+    </div>
+
+    <script>
+        let bookingsData = [];
+        let roomsData = [];
+        let staffData = [];
+        let currentWeekStart = new Date('2025-11-03'); // Start from November 3rd
+
+        // Parse CSV data with better handling of quoted fields
+        function parseCSV(text) {
+            const lines = text.trim().split('\n');
+            const headers = lines[0].split(',').map(h => h.trim());
+
+            return lines.slice(1).map(line => {
+                const values = [];
+                let current = '';
+                let inQuotes = false;
+
+                for (let i = 0; i < line.length; i++) {
+                    const char = line[i];
+                    if (char === '"') {
+                        inQuotes = !inQuotes;
+                    } else if (char === ',' && !inQuotes) {
+                        values.push(current.trim());
+                        current = '';
+                    } else {
+                        current += char;
+                    }
+                }
+                values.push(current.trim());
+
+                const obj = {};
+                headers.forEach((header, i) => {
+                    obj[header] = values[i] || '';
+                });
+                return obj;
+            });
+        }
+
+        // Load CSV files
+        async function loadData() {
+            try {
+                const [bookingsRes, roomsRes, staffRes] = await Promise.all([
+                    fetch('bookings_rows-2.csv'),
+                    fetch('rooms_rows-3.csv'),
+                    fetch('staff_rows-2.csv')
+                ]);
+
+                const [bookingsText, roomsText, staffText] = await Promise.all([
+                    bookingsRes.text(),
+                    roomsRes.text(),
+                    staffRes.text()
+                ]);
+
+                bookingsData = parseCSV(bookingsText);
+                roomsData = parseCSV(roomsText);
+                staffData = parseCSV(staffText);
+
+                // Update stats
+                document.getElementById('totalRooms').textContent = roomsData.length;
+                document.getElementById('totalBookings').textContent = bookingsData.length;
+
+                renderCalendar();
+            } catch (error) {
+                document.getElementById('loading').innerHTML =
+                    '<strong>Error loading data!</strong><br><br>' +
+                    'The CSV files cannot be loaded directly from the file system due to browser security restrictions.<br><br>' +
+                    '<strong>Solution:</strong> Run the Python server:<br>' +
+                    '1. Open Terminal/Command Prompt<br>' +
+                    '2. Navigate to this folder<br>' +
+                    '3. Run: <code>python3 start_server.py</code><br>' +
+                    '4. Open: <a href="http://localhost:8000/calendar.html">http://localhost:8000/calendar.html</a>';
+            }
+        }
+
+        // Get week dates
+        function getWeekDates(startDate) {
+            const dates = [];
+            for (let i = 0; i < 7; i++) {
+                const date = new Date(startDate);
+                date.setDate(date.getDate() + i);
+                dates.push(date);
+            }
+            return dates;
+        }
+
+        // Format date
+        function formatDate(date) {
+            const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            return `${days[date.getDay()]}<br>${months[date.getMonth()]} ${date.getDate()}`;
+        }
+
+        // Format time
+        function formatTime(dateTimeStr) {
+            if (!dateTimeStr) return '';
+            const date = new Date(dateTimeStr);
+            return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+        }
+
+        // Get staff name by ID
+        function getStaffName(staffId) {
+            const staff = staffData.find(s => s.id === staffId);
+            return staff ? staff.name : 'Unknown';
+        }
+
+        // Get bookings for a specific room and date
+        function getBookingsForRoomAndDate(roomId, date) {
+            const dateStr = date.toISOString().split('T')[0];
+            return bookingsData.filter(booking => {
+                if (booking.room_id !== roomId) return false;
+                const bookingDate = new Date(booking.start_time).toISOString().split('T')[0];
+                return bookingDate === dateStr;
+            }).sort((a, b) => new Date(a.start_time) - new Date(b.start_time));
+        }
+
+        // Render calendar
+        function renderCalendar() {
+            const weekDates = getWeekDates(currentWeekStart);
+            const calendar = document.getElementById('calendar');
+            const header = document.getElementById('calendarHeader');
+            const body = document.getElementById('calendarBody');
+
+            // Update week info
+            const weekEnd = new Date(currentWeekStart);
+            weekEnd.setDate(weekEnd.getDate() + 6);
+            document.getElementById('weekInfo').innerHTML = 
+                `Week of ${currentWeekStart.toLocaleDateString()} - ${weekEnd.toLocaleDateString()}`;
+
+            // Create header
+            let headerHTML = '<tr><th class="room-header">Room</th>';
+            weekDates.forEach(date => {
+                headerHTML += `<th class="day-header">${formatDate(date)}</th>`;
+            });
+            headerHTML += '</tr>';
+            header.innerHTML = headerHTML;
+
+            // Create body
+            let bodyHTML = '';
+            roomsData.forEach(room => {
+                bodyHTML += `<tr><td><strong>${room.name}</strong><br><small>${room.department}</small></td>`;
+                weekDates.forEach(date => {
+                    const bookings = getBookingsForRoomAndDate(room.id, date);
+                    bodyHTML += '<td>';
+                    if (bookings.length === 0) {
+                        bodyHTML += '<div class="no-bookings">-</div>';
+                    } else {
+                        bookings.forEach(booking => {
+                            const bookedForName = getStaffName(booking.booked_for_id);
+                            const bookedByName = getStaffName(booking.staff_id);
+                            bodyHTML += `
+                                <div class="booking">
+                                    <div class="booking-title">${booking.title}</div>
+                                    <div class="booking-time">
+                                        ${formatTime(booking.start_time)} - ${formatTime(booking.end_time)}
+                                    </div>
+                                    <div class="booking-info">
+                                        Attendees: ${booking.attendees || 'N/A'}
+                                    </div>
+                                    <div class="booking-info">
+                                        Booked by: ${bookedByName}
+                                    </div>
+                                    <div class="booking-for">
+                                        For: ${bookedForName}
+                                    </div>
+                                </div>
+                            `;
+                        });
+                    }
+                    bodyHTML += '</td>';
+                });
+                bodyHTML += '</tr>';
+            });
+            body.innerHTML = bodyHTML;
+
+            document.getElementById('loading').style.display = 'none';
+            calendar.style.display = 'table';
+        }
+
+        // Navigation functions
+        function previousWeek() {
+            currentWeekStart.setDate(currentWeekStart.getDate() - 7);
+            renderCalendar();
+        }
+
+        function nextWeek() {
+            currentWeekStart.setDate(currentWeekStart.getDate() + 7);
+            renderCalendar();
+        }
+
+        // Load data on page load
+        loadData();
+    </script>
+</body>
+</html>
